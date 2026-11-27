@@ -1,4 +1,4 @@
-const { BATCH, MAX_URLS, getKey, normalizeUrl, submitBatch } = require("../lib/core");
+const { BATCH, MAX_URLS, getKey, normalizeUrlDetailed, submitBatch } = require("../lib/core");
 
 module.exports = async (req, res) => {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
@@ -13,8 +13,8 @@ module.exports = async (req, res) => {
   const valid = [];
   const skipped = [];
   for (const raw of input) {
-    const url = normalizeUrl(raw);
-    if (!url) skipped.push(String(raw).trim());
+    const { url, reason } = normalizeUrlDetailed(raw);
+    if (!url) skipped.push({ url: String(raw).trim(), reason: reason || "not a usable URL" });
     else if (!valid.includes(url)) valid.push(url);
   }
   if (!valid.length) {

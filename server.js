@@ -5,7 +5,7 @@ const { rateLimit } = require("./lib/limits");
 
 const PORT = Number(process.env.PORT || 8123);
 const PUBLIC = path.join(__dirname, "public");
-const MAX_BODY = 128 * 1024;
+const MAX_BODY = 2 * 1024 * 1024;
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -19,6 +19,8 @@ const handlers = {
   "/api/google": require("./api/google"),
   "/api/google-sitemaps": require("./api/google-sitemaps"),
   "/api/sitemap": require("./api/sitemap"),
+  "/api/validate": require("./api/validate"),
+  "/api/updates": require("./api/updates"),
 };
 
 function readBody(req, res) {

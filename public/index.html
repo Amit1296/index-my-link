@@ -36,21 +36,23 @@
   </section>
 
   <div id="googleHelp" class="google-help hidden">
-    <p>Google publishes no URL-submission API that any tool can call. Paid "Google submission" services only trigger a Googlebot fetch — they cannot force indexing. Three honest levers:</p>
+    <p>Google publishes no URL-submission API that any tool can call. The levers that do exist: keep the sitemap fresh and re-submit it, ask for a single URL in URL Inspection (about 10–12 a day), and let Googlebot fetch a page through the Rich Results Test. None of them force indexing — Google still decides.</p>
     <div class="actions">
       <a class="cta primary" href="https://search.google.com/search-console/sitemaps" target="_blank" rel="noopener">Open Sitemaps</a>
       <a class="cta ghost" href="https://search.google.com/search-console/inspect" target="_blank" rel="noopener">Request indexing</a>
     </div>
     <div class="actions" style="margin-top:12px">
       <button id="gsmBtn" class="cta ghost" type="button">Check Google's sitemap</button>
+      <button id="gsmSubmitBtn" class="cta ghost" type="button">Re-submit sitemap to Google</button>
     </div>
     <p id="gsmResult" class="muted" style="margin:12px 0 0"></p>
-    <p class="muted" style="margin:12px 0 0">Google must download sitemap.xml before it knows these URLs — the button above shows when it last did. URL Inspection → Request indexing asks for one specific page — about 10–12 per day, and Google still decides.</p>
+    <p class="muted" style="margin:12px 0 0">Google must download sitemap.xml before it knows these URLs — the first button shows when it last did. Re-submitting asks Google to read both sitemaps again; it does not push URLs into the index. URL Inspection → Request indexing asks for one specific page — about 10–12 per day, and Google still decides.</p>
   </div>
 
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="submit" role="tab">Submit URLs</button>
     <button class="tab" data-tab="sitemap" role="tab">From sitemap</button>
+    <button class="tab" data-tab="updates" role="tab">Updates</button>
     <button class="tab" data-tab="links" role="tab">Links</button>
     <button class="tab" data-tab="history" role="tab">History</button>
   </nav>
@@ -61,8 +63,9 @@
       <textarea id="urlBox" spellcheck="false" placeholder="https://gift-ora.online/birthday-gifts.html&#10;https://gift-ora.online/cakes.html&#10;/combo.html"></textarea>
       <div class="meta-row">
         <span id="urlCount" class="muted">0 valid · 0 skipped</span>
-        <span class="muted">Up to 1,000 URLs per request · sent to IndexNow in batches of 100 · repeated URLs are removed</span>
+        <span class="muted">Up to 10,000 URLs per request · sent to IndexNow in batches of 500 · repeated URLs are removed</span>
       </div>
+      <label class="check wrap" style="margin-top:12px"><input type="checkbox" id="preflight" checked> Preflight — fetch every URL first and skip anything that is not reachable, self-canonical and indexable (recommended)</label>
       <div class="actions">
         <button id="submitBtn" class="primary" type="button">Submit for indexing</button>
         <button id="clearBtn" class="ghost" type="button">Clear</button>
@@ -105,6 +108,45 @@
       </div>
     </div>
     <div id="sitemapResult" class="result hidden"></div>
+  </section>
+
+  <section id="panel-updates" class="panel">
+    <div class="card">
+      <div class="actions spread">
+        <div>
+          <label class="label">What changed on the live site?</label>
+          <p class="muted" id="updatesInfo">Reads sitemap.xml and compares it with the last snapshot saved in this browser.</p>
+        </div>
+        <button id="scanUpdates" class="primary" type="button">Scan for updates</button>
+      </div>
+      <div class="filters">
+        <label class="check wrap"><input type="checkbox" id="deepScan"> Deep scan — fetch every page and hash its visible text (slower; catches edits that keep the same lastmod)</label>
+      </div>
+      <div class="meta-row">
+        <span class="muted" id="baselineInfo">No snapshot saved in this browser yet.</span>
+        <button id="saveBaseline" class="ghost" type="button">Mark current site as seen</button>
+      </div>
+    </div>
+    <div id="updatesSummary" class="result hidden"></div>
+    <div class="table-wrap hidden" id="updatesWrap">
+      <table>
+        <thead>
+          <tr><th>URL</th><th>Change</th><th>lastmod</th><th></th></tr>
+        </thead>
+        <tbody id="updatesBody"></tbody>
+      </table>
+    </div>
+    <div class="actions hidden" id="updatesActions">
+      <button id="submitUpdates" class="primary" type="button">Submit new + changed</button>
+      <span class="muted" id="updatesCount"></span>
+    </div>
+    <p class="footnote">
+      "Changed" is decided by lastmod, or by a hash of the visible text when the deep scan runs — script and style
+      blocks are ignored, so a cache-busting deploy alone does not count. Submitting tells IndexNow (Bing, Yandex,
+      Naver, Seznam) to re-crawl; every URL is preflight-checked first. Google does not take part in IndexNow: use the
+      per-row Request indexing link, the sitemap re-submit button, or wait for Google to re-crawl. There is no API
+      that makes Google index a page instantly.
+    </p>
   </section>
 
   <section id="panel-links" class="panel">

@@ -1,5 +1,6 @@
 const HOST = "gift-ora.online";
 const HISTORY_KEY = "iml.history.v1";
+const SNAPSHOT_KEY = "iml.snapshot.v1";
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -9,6 +10,7 @@ const state = {
   selected: new Set(),
   filter: "",
   onlyUnsubmitted: false,
+  updates: null,
 };
 
 async function request(path, body) {
@@ -50,9 +52,9 @@ async function api(path, body) {
   }
 }
 
-function normalize(raw) {
+function normalizeDetailed(raw) {
   const text = String(raw || "").trim();
-  if (!text) return null;
+  if (!text) return { url: null, reason: "empty" };
   let url;
   try {
     let abs;
@@ -62,15 +64,21 @@ function normalize(raw) {
     else abs = "https://" + text;
     url = new URL(abs);
   } catch {
-    return null;
+    return { url: null, reason: "not a URL" };
   }
-  if (url.hostname.replace(/^www\./i, "").toLowerCase() !== HOST) return null;
+  if (url.hostname.replace(/^www\./i, "").toLowerCase() !== HOST) return { url: null, reason: "not on " + HOST };
+  if (url.search) return { url: null, reason: "has a ?query — submit the clean URL instead" };
   url.protocol = "https:";
   url.hostname = HOST;
   url.hash = "";
-  url.search = "";
   const href = url.href;
-  return href.endsWith("/") && url.pathname !== "/" ? href.slice(0, -1) : href;
+  return { url: href.endsWith("/") && url.pathname !== "/" ? href.slice(0, -1) : href };
+}
+
+function skipLabel(entry) {
+  if (!entry) return "";
+  if (typeof entry === "string") return entry;
+  return entry.url + " — " + (entry.reason || "skipped");
 }
 
 function parseBox() {
@@ -78,9 +86,9 @@ function parseBox() {
   const valid = [];
   const skipped = [];
   for (const line of lines) {
-    const u = normalize(line);
-    if (!u) skipped.push(line);
-    else if (!valid.includes(u)) valid.push(u);
+    const { url, reason } = normalizeDetailed(line);
+    if (!url) skipped.push({ url: line, reason: reason || "skipped" });
+    else if (!valid.includes(url)) valid.push(url);
   }
   return { valid, skipped };
 }
@@ -103,10 +111,11 @@ function statusClass(code) {
   return "status-bad";
 }
 
-function renderResult(targetId, record) {
+function renderResult(targetId, record, validation) {
   const el = $(targetId);
   const ok = record.batches.every((b) => b.status === 200 || b.status === 202);
   const skipped = record.skipped || [];
+  const blocked = (validation && validation.blocked) || [];
   el.className = "result " + (ok ? "good" : "bad");
   el.innerHTML =
     "<h3>" + (ok ? "Submission accepted" : "Submission failed") + "</h3>" +
@@ -117,9 +126,19 @@ function renderResult(targetId, record) {
           '<span class="' + statusClass(b.status) + '">HTTP ' + b.status + " — " + b.message + "</span></div>"
       )
       .join("") +
+    (validation
+      ? '<p class="muted" style="margin:10px 0 0">Preflight checked ' + validation.checked + " · " +
+        validation.ready.length + " ready · " + blocked.length + " held back</p>"
+      : "") +
+    (blocked.length
+      ? '<ul class="blocked-list">' +
+        blocked.slice(0, 8).map((b) => "<li>" + escapeHtml(b.url.replace("https://" + HOST, "")) + " — " + escapeHtml(b.reason) + "</li>").join("") +
+        (blocked.length > 8 ? "<li>… and " + (blocked.length - 8) + " more</li>" : "") +
+        "</ul>"
+      : "") +
     (skipped.length
       ? '<p class="muted" style="margin:10px 0 0">Skipped, not a gift-ora.online link: ' +
-        skipped.slice(0, 4).map(escapeHtml).join(", ") + (skipped.length > 4 ? " …" : "") + "</p>"
+        skipped.slice(0, 4).map((s) => escapeHtml(skipLabel(s))).join(", ") + (skipped.length > 4 ? " …" : "") + "</p>"
       : "");
   el.classList.remove("hidden");
   el.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -157,26 +176,80 @@ async function saveKey() {
   }
 }
 
-async function doSubmit(urls, targetId) {
-  if (!state.keyReady) return openKeyModal();
-  if (!urls.length) return;
-  const btn = targetId === "submitResult" ? $("submitBtn") : $("submitSelected");
+async function preflight(urls, onProgress) {
+  const CHUNK = 40;
+  const ready = [];
+  const blocked = [];
+  for (let i = 0; i < urls.length; i += CHUNK) {
+    const slice = urls.slice(i, i + CHUNK);
+    if (onProgress) onProgress(Math.min(i + slice.length, urls.length), urls.length);
+    const data = await api("/api/validate", { urls: slice });
+    for (const r of data.results || []) {
+      if (r.ok) ready.push(r.url);
+      else blocked.push({ url: r.url, reason: r.reason || "not indexable" });
+    }
+    for (const s of data.skipped || []) blocked.push({ url: s.url, reason: s.reason });
+  }
+  return { checked: urls.length, ready, blocked };
+}
+
+function blockedHtml(blocked, note) {
+  return (
+    "<h3>" + escapeHtml(note) + "</h3>" +
+    '<p class="muted" style="margin:0 0 8px">Preflight held back ' + blocked.length + " URL" + (blocked.length === 1 ? "" : "s") + ":</p>" +
+    '<ul class="blocked-list">' +
+    blocked.slice(0, 10).map((b) => "<li>" + escapeHtml(b.url.replace("https://" + HOST, "")) + " — " + escapeHtml(b.reason) + "</li>").join("") +
+    (blocked.length > 10 ? "<li>… and " + (blocked.length - 10) + " more</li>" : "") +
+    "</ul>" +
+    '<p class="muted" style="margin:10px 0 0">Fix these pages, then scan again — submitting them now would only waste a crawl.</p>'
+  );
+}
+
+async function doSubmit(urls, targetId, button, options) {
+  if (!state.keyReady) {
+    openKeyModal();
+    return null;
+  }
+  if (!urls.length) return null;
+  const opts = options || {};
+  const usePreflight = opts.preflight != null ? opts.preflight : $("preflight").checked;
+  const btn = button;
+  const label = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "Submitting…";
+  let validation = null;
   try {
-    const record = await api("/api/submit", { urls });
-    renderResult(targetId, record);
+    let toSend = urls;
+    if (usePreflight) {
+      btn.textContent = "Checking 0/" + urls.length + "…";
+      validation = await preflight(urls, (done, total) => {
+        btn.textContent = "Checking " + done + "/" + total + "…";
+      });
+      toSend = validation.ready;
+      if (!toSend.length) {
+        const el = $(targetId);
+        el.className = "result bad";
+        el.innerHTML = blockedHtml(validation.blocked, "Nothing indexable to submit");
+        el.classList.remove("hidden");
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return { ok: false, record: null, validation };
+      }
+    }
+    btn.textContent = "Submitting " + toSend.length + "…";
+    const record = await api("/api/submit", { urls: toSend });
+    renderResult(targetId, record, validation);
     saveRecord(record);
     loadHistory();
     if (state.sitemap.length) applySitemapFilter();
+    return { ok: record.ok, record, validation };
   } catch (err) {
     const el = $(targetId);
     el.className = "result bad";
     el.innerHTML = "<h3>Could not submit</h3><div class='row'><span>" + escapeHtml(err.message) + "</span></div>";
     el.classList.remove("hidden");
+    return null;
   } finally {
     btn.disabled = false;
-    btn.textContent = targetId === "submitResult" ? "Submit for indexing" : "Submit selected";
+    btn.textContent = label;
   }
 }
 
@@ -187,12 +260,12 @@ function submitFromBox() {
     el.className = "result bad";
     el.innerHTML =
       "<h3>Nothing to submit</h3><div class='row'><span>Paste a gift-ora.online link — a full URL, or a path like /cakes.html</span></div>" +
-      (skipped.length ? '<p class="muted" style="margin:10px 0 0">Not recognised: ' + skipped.slice(0, 4).map(escapeHtml).join(", ") + "</p>" : "");
+      (skipped.length ? '<p class="muted" style="margin:10px 0 0">Not recognised: ' + skipped.slice(0, 4).map((s) => escapeHtml(skipLabel(s))).join(", ") + "</p>" : "");
     el.classList.remove("hidden");
     el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     return;
   }
-  doSubmit(valid, "submitResult");
+  doSubmit(valid, "submitResult", $("submitBtn"));
 }
 
 function getHistory() {
@@ -331,37 +404,55 @@ function renderLinks() {
         '<td class="row-actions">' +
         '<button class="ghost link-check" data-url="' + escapeHtml(l.url) + '" type="button">Check</button>' +
         '<a class="ghost link-google" title="Opens Google\'s Rich Results Test — needs a signed-in Google account" href="https://search.google.com/test/rich-results?url=' + encodeURIComponent(l.url) + '" target="_blank" rel="noopener">Google fetch</a>' +
-        '<a class="ghost link-request" title="Opens Search Console with this URL filled in — click Request indexing there" href="https://search.google.com/search-console/inspect?resource_id=https%3A%2F%2Fgift-ora.online%2F&amp;id=' + encodeURIComponent(l.url) + '" target="_blank" rel="noopener">Request indexing</a>' +
+        '<a class="ghost link-request" title="Opens Search Console with this URL filled in — click Request indexing there" href="' + requestIndexingUrl(l.url) + '" target="_blank" rel="noopener">Request indexing</a>' +
         "</td>" +
         "</tr>"
     )
     .join("");
 }
 
-function renderGoogleSitemaps(r) {
-  const el = $("gsmResult");
-  if (!r.configured) {
-    el.textContent = "Search Console is not connected.";
-    return;
-  }
-  if (r.error) {
-    el.textContent = "Could not read Google's sitemaps: " + r.error;
-    return;
-  }
+function sitemapLine(r) {
+  if (!r.configured) return "Search Console is not connected.";
+  if (r.error) return "Could not read Google's sitemaps: " + r.error;
+  if (!r.sitemaps || !r.sitemaps.length) return "Google lists no submitted sitemap for this property.";
   const s = r.sitemaps.find((x) => /\/sitemap\.xml$/.test(x.path)) || r.sitemaps[0];
   if (!s.lastDownloaded) {
-    el.textContent = "Google has not downloaded " + s.path.replace("https://gift-ora.online", "") + " yet — submit it in Search Console → Sitemaps.";
-    return;
+    return "Google has not downloaded " + s.path.replace("https://gift-ora.online", "") + " yet — re-submit it or open Search Console → Sitemaps.";
   }
   const days = Math.round((Date.now() - new Date(s.lastDownloaded)) / 86400000);
   const submitted = s.contents.reduce((sum, c) => sum + c.submitted, 0);
-  el.textContent =
+  return (
     "Google last read " + s.path.replace("https://gift-ora.online", "") + " " +
     (days === 0 ? "today" : days === 1 ? "yesterday" : days + " days ago") +
     " (" + fmtTime(s.lastDownloaded) + ") · " + submitted + " URLs declared" +
     (s.errors ? " · " + s.errors + " error(s)" : " · no errors") +
     (s.warnings ? " · " + s.warnings + " warning(s)" : "") +
-    (s.isPending ? " · download pending" : "");
+    (s.isPending ? " · download pending" : "")
+  );
+}
+
+function renderGoogleSitemaps(r) {
+  $("gsmResult").textContent = sitemapLine(r);
+}
+
+async function resubmitGoogleSitemaps() {
+  const btn = $("gsmSubmitBtn");
+  btn.disabled = true;
+  btn.textContent = "Re-submitting…";
+  try {
+    const r = await api("/api/google-sitemaps", { action: "submit" });
+    const parts = (r.submitted || []).map((s) => {
+      if (s.configured === false) return "Search Console is not connected";
+      const feed = (s.feed || "sitemap").replace("https://gift-ora.online", "");
+      return feed + " — " + (s.ok ? "accepted (HTTP " + s.status + ")" : s.error || "failed");
+    });
+    $("gsmResult").textContent = parts.join(" · ") + (r.sitemaps ? " · " + sitemapLine(r.sitemaps) : "");
+  } catch (err) {
+    $("gsmResult").textContent = "Could not re-submit: " + err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Re-submit sitemap to Google";
+  }
 }
 
 async function checkGoogleSitemaps() {
@@ -509,6 +600,188 @@ function applySitemapFilter() {
   renderSitemap();
 }
 
+function getSnapshot() {
+  try {
+    const snap = JSON.parse(localStorage.getItem(SNAPSHOT_KEY));
+    return snap && snap.urls && typeof snap.urls === "object" ? snap : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSnapshot(at, urls) {
+  try {
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ at, urls }));
+  } catch {
+    localStorage.removeItem(SNAPSHOT_KEY);
+  }
+}
+
+function renderBaselineInfo() {
+  const snap = getSnapshot();
+  $("baselineInfo").textContent = snap
+    ? "Snapshot: " + fmtTime(snap.at) + " · " + Object.keys(snap.urls).length + " URLs · saved in this browser"
+    : "No snapshot saved in this browser yet — the first scan only records the current state.";
+}
+
+function requestIndexingUrl(url) {
+  return "https://search.google.com/search-console/inspect?resource_id=https%3A%2F%2Fgift-ora.online%2F&amp;id=" + encodeURIComponent(url);
+}
+
+function updateRow(url, label, cls, detail, withRequest) {
+  return (
+    "<tr>" +
+    '<td class="url">' + escapeHtml(url.replace("https://" + HOST, "") || "/") + "</td>" +
+    '<td><span class="tag ' + cls + '">' + label + "</span></td>" +
+    '<td class="muted">' + escapeHtml(detail || "—") + "</td>" +
+    '<td class="row-actions">' +
+    (withRequest === false
+      ? ""
+      : '<a class="ghost" title="Opens Search Console with this URL filled in — click Request indexing there" href="' +
+        requestIndexingUrl(url) + '" target="_blank" rel="noopener">Request indexing</a>') +
+    "</td></tr>"
+  );
+}
+
+async function scanUpdates() {
+  const btn = $("scanUpdates");
+  const deep = $("deepScan").checked;
+  btn.disabled = true;
+  btn.textContent = deep ? "Deep scanning…" : "Scanning…";
+  $("updatesInfo").textContent = deep ? "Fetching every page from the live site…" : "Reading sitemap.xml…";
+  try {
+    const snap = getSnapshot();
+    const r = await api("/api/updates", { deep, baseline: snap ? snap.urls : null });
+    state.updates = r;
+    if (r.first) {
+      saveSnapshot(r.at, r.snapshot);
+      renderBaselineInfo();
+    }
+    renderUpdates(r.first);
+    $("updatesInfo").textContent =
+      r.sitemapCount + " URLs in sitemap.xml" +
+      (r.deep ? " · hashed " + r.hashed : "") +
+      (r.timedOut ? " · deep scan hit the time limit, the rest used lastmod" : "") +
+      (r.truncated ? " · deep hashing covers the first 600 URLs" : "");
+  } catch (err) {
+    $("updatesInfo").textContent = "Scan failed: " + err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Scan for updates";
+  }
+}
+
+function renderUpdates(first) {
+  const r = state.updates;
+  const summary = $("updatesSummary");
+  const wrap = $("updatesWrap");
+  const actions = $("updatesActions");
+  if (!r) {
+    summary.classList.add("hidden");
+    wrap.classList.add("hidden");
+    actions.classList.add("hidden");
+    return;
+  }
+  if (first) {
+    summary.className = "result good";
+    summary.innerHTML =
+      "<h3>Snapshot saved</h3><p class='muted' style='margin:0'>Baseline recorded " + r.sitemapCount +
+      " URLs on " + fmtTime(r.at) + ". The next scan shows what changed since now.</p>";
+    summary.classList.remove("hidden");
+    wrap.classList.add("hidden");
+    actions.classList.add("hidden");
+    return;
+  }
+
+  const pending = [...r.created, ...r.changed];
+  const clean = !pending.length && !r.removed.length;
+  summary.className = "result " + (clean ? "good" : "bad");
+  summary.innerHTML =
+    "<h3>" + (clean ? "No changes since the last scan" : pending.length + " new or changed · " + r.removed.length + " removed") + "</h3>" +
+    '<div class="chips">' +
+    '<span class="tag ok">' + r.created.length + " new</span>" +
+    '<span class="tag warn">' + r.changed.length + " changed</span>" +
+    '<span class="tag">' + r.unchanged.length + " unchanged</span>" +
+    (r.removed.length ? '<span class="tag bad">' + r.removed.length + " removed</span>" : "") +
+    '<span class="tag">' + r.sitemapCount + " in sitemap</span>" +
+    (r.deep ? '<span class="tag ok">' + r.hashed + " hashed</span>" : "") +
+    "</div>" +
+    (r.timedOut ? "<p class='muted' style='margin:10px 0 0'>The deep scan hit its time limit — remaining URLs were compared by lastmod.</p>" : "") +
+    (r.truncated ? "<p class='muted' style='margin:10px 0 0'>Deep hashing covered the first 600 sitemap URLs.</p>" : "");
+  summary.classList.remove("hidden");
+
+  if (clean) {
+    wrap.classList.add("hidden");
+    actions.classList.add("hidden");
+    return;
+  }
+
+  const rows = [];
+  for (const item of r.created) rows.push(updateRow(item.url, "new", "ok", item.lastmod));
+  for (const item of r.changed) {
+    rows.push(
+      updateRow(
+        item.url,
+        "changed",
+        "warn",
+        item.wasLastmod && item.wasLastmod !== item.lastmod ? item.lastmod + " · was " + item.wasLastmod : item.lastmod
+      )
+    );
+  }
+  for (const item of r.removed) rows.push(updateRow(item.url, "removed", "bad", item.lastmod || "—", false));
+  $("updatesBody").innerHTML = rows.join("");
+  wrap.classList.remove("hidden");
+  actions.classList.toggle("hidden", !pending.length);
+  $("submitUpdates").disabled = !pending.length;
+  $("updatesCount").textContent = pending.length
+    ? pending.length + " URL" + (pending.length === 1 ? "" : "s") + " — preflight runs before anything is sent"
+    : "Only removals — nothing to submit";
+}
+
+async function submitUpdates() {
+  const r = state.updates;
+  if (!r) return;
+  const pending = [...r.created, ...r.changed];
+  if (!pending.length) return;
+  const result = await doSubmit(
+    pending.map((item) => item.url),
+    "updatesSummary",
+    $("submitUpdates"),
+    { preflight: true }
+  );
+  if (!result) return;
+  const blocked = result.validation ? result.validation.blocked : [];
+  const allSent = result.ok && !blocked.length;
+  if (allSent) saveSnapshot(r.at, r.snapshot);
+  renderBaselineInfo();
+  $("updatesWrap").classList.add("hidden");
+  $("updatesActions").classList.add("hidden");
+  $("updatesInfo").textContent = allSent
+    ? "Snapshot advanced — the next scan starts from now."
+    : "Some URLs were held back or failed — fix them, then scan again. The snapshot was not advanced.";
+}
+
+async function markSeen() {
+  const btn = $("saveBaseline");
+  btn.disabled = true;
+  btn.textContent = "Saving…";
+  try {
+    const snap = getSnapshot();
+    const deep = $("deepScan").checked;
+    const r = await api("/api/updates", { deep, baseline: snap ? snap.urls : null });
+    saveSnapshot(r.at, r.snapshot);
+    state.updates = null;
+    renderBaselineInfo();
+    renderUpdates(false);
+    $("updatesInfo").textContent = "Snapshot re-saved with " + r.sitemapCount + " URLs — everything before now counts as seen.";
+  } catch (err) {
+    $("updatesInfo").textContent = "Could not save the snapshot: " + err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Mark current site as seen";
+  }
+}
+
 async function inspect(url) {
   const el = $("sitemapResult");
   el.className = "result";
@@ -552,6 +825,7 @@ document.addEventListener("click", (e) => {
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + tab.dataset.tab));
     if (tab.dataset.tab === "links") renderLinks();
+    if (tab.dataset.tab === "updates") renderBaselineInfo();
     return;
   }
   const linkCheckBtn = e.target.closest(".link-check");
@@ -598,7 +872,7 @@ $("selectAll").addEventListener("click", () => {
 $("submitSelected").addEventListener("click", () => {
   const urls = [...state.selected];
   if (!urls.length) return;
-  doSubmit(urls, "sitemapResult").then(() => {
+  doSubmit(urls, "sitemapResult", $("submitSelected")).then(() => {
     state.selected.clear();
     renderSitemap();
   });
@@ -608,6 +882,10 @@ $("checkAllBtn").addEventListener("click", checkAllLinks);
 $("exportBtn").addEventListener("click", exportCsv);
 $("keyPill").addEventListener("click", openKeyModal);
 $("gsmBtn").addEventListener("click", checkGoogleSitemaps);
+$("gsmSubmitBtn").addEventListener("click", resubmitGoogleSitemaps);
+$("scanUpdates").addEventListener("click", scanUpdates);
+$("saveBaseline").addEventListener("click", markSeen);
+$("submitUpdates").addEventListener("click", submitUpdates);
 $("googleCard").addEventListener("click", () => {
   const collapsed = $("googleHelp").classList.toggle("hidden");
   $("googleCard").setAttribute("aria-expanded", String(!collapsed));
@@ -630,4 +908,5 @@ $("keyInput").addEventListener("keydown", (e) => {
   }
   loadHistory();
   renderLinks();
+  renderBaselineInfo();
 })();
