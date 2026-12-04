@@ -18,6 +18,7 @@ const handlers = {
   "/api/check": require("./api/check"),
   "/api/google": require("./api/google"),
   "/api/google-sitemaps": require("./api/google-sitemaps"),
+  "/api/indexing": require("./api/indexing"),
   "/api/sitemap": require("./api/sitemap"),
   "/api/validate": require("./api/validate"),
   "/api/updates": require("./api/updates"),
@@ -34,7 +35,7 @@ function readBody(req, res) {
       if (size > MAX_BODY) {
         tooLarge = true;
         res.setHeader("Connection", "close");
-        res.status(413).json({ error: "Request body too large (limit 128 KB)." });
+        res.status(413).json({ error: "Request body too large (limit 2 MB)." });
         req.resume();
         resolve(null);
         return;
@@ -68,6 +69,9 @@ function decorate(res) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   decorate(res);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Frame-Options", "DENY");
 
   if (url.pathname === "/api/health") {
     return res.status(200).json({
@@ -95,10 +99,20 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "GET" || req.method === "HEAD") {
-    const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    const file = path.join(PUBLIC, rel);
-    if (file.startsWith(PUBLIC) && TYPES[path.extname(file)] && fs.existsSync(file)) {
-      res.writeHead(200, { "Content-Type": TYPES[path.extname(file)], "Cache-Control": "no-store" });
+    let rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+    try {
+      rel = decodeURIComponent(rel);
+    } catch {
+      /* keep the raw path; it will simply 404 */
+    }
+    const file = path.resolve(PUBLIC, rel);
+    const inside = file === PUBLIC || file.startsWith(PUBLIC + path.sep);
+    if (inside && TYPES[path.extname(file)] && fs.existsSync(file)) {
+      const type = TYPES[path.extname(file)];
+      const headers = { "Content-Type": type, "Cache-Control": "no-store" };
+      // This console is a private tool, never a page for Google to index.
+      if (type.startsWith("text/html")) headers["X-Robots-Tag"] = "noindex, nofollow";
+      res.writeHead(200, headers);
       return res.end(req.method === "HEAD" ? undefined : fs.readFileSync(file));
     }
   }

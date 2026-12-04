@@ -11,6 +11,7 @@ const state = {
   filter: "",
   onlyUnsubmitted: false,
   updates: null,
+  indexing: null,
 };
 
 async function request(path, body) {
@@ -31,7 +32,11 @@ async function request(path, body) {
     }
     return data;
   } catch (err) {
-    if (err.name === "AbortError") throw new Error("The free server was asleep — it can take up to a minute to wake. Click again.");
+    if (err.name === "AbortError") {
+      const timeout = new Error("The free server was asleep — it can take up to a minute to wake. Click again.");
+      timeout.timeout = true;
+      throw timeout;
+    }
     throw err;
   } finally {
     clearTimeout(timer);
@@ -40,14 +45,21 @@ async function request(path, body) {
 
 // Render's free plan drops the route to a live instance for ~6-8 s about once
 // a minute; those requests never reach the app, so quiet retries are safe.
-async function api(path, body) {
+// A cold start can also surface as a plain network error, so retry GETs too.
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function api(path, body, options) {
+  const retry = !options || options.retry !== false;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await request(path, body);
     } catch (err) {
       const edge = err.status === 502 || err.status === 503 || err.status === 504;
-      if (!edge || attempt >= 3) throw err;
-      await new Promise((resolve) => setTimeout(resolve, [2500, 4000, 6000][attempt]));
+      const network = !body && !err.status && !err.timeout;
+      if (!retry || (!edge && !network) || attempt >= 3) throw err;
+      await sleep([2500, 4000, 6000][attempt]);
     }
   }
 }
@@ -403,12 +415,106 @@ function renderLinks() {
         "<td>" + checkBadge(checks[l.url]) + "</td>" +
         '<td class="row-actions">' +
         '<button class="ghost link-check" data-url="' + escapeHtml(l.url) + '" type="button">Check</button>' +
-        '<a class="ghost link-google" title="Opens Google\'s Rich Results Test — needs a signed-in Google account" href="https://search.google.com/test/rich-results?url=' + encodeURIComponent(l.url) + '" target="_blank" rel="noopener">Google fetch</a>' +
+        '<a class="ghost link-search" title="Open this exact URL in Google results" href="' + googleSearchUrl(l.url) + '" target="_blank" rel="noopener">Search Google</a>' +
+        '<button class="ghost link-push" data-url="' + escapeHtml(l.url) + '" type="button" title="Send through Google Indexing API — official for JobPosting/BroadcastEvent only">Google push</button>' +
         '<a class="ghost link-request" title="Opens Search Console with this URL filled in — click Request indexing there" href="' + requestIndexingUrl(l.url) + '" target="_blank" rel="noopener">Request indexing</a>' +
+        '<a class="ghost link-google" title="Opens Google\'s Rich Results Test — needs a signed-in Google account" href="' + richResultsUrl(l.url) + '" target="_blank" rel="noopener">Google fetch</a>' +
         "</td>" +
         "</tr>"
     )
     .join("");
+}
+
+async function refreshIndexing() {
+  const info = $("indexingInfo");
+  try {
+    const r = await api("/api/indexing");
+    state.indexing = r;
+    const q = r.quota || {};
+    if (r.configured) {
+      info.textContent =
+        "Connected · " + q.remaining + " of " + q.limit + " pushes left today (resets " + (q.resets || "midnight Pacific") + ")";
+      $("indexingQuota").textContent = q.used + " used / " + q.limit + " per day";
+    } else {
+      info.textContent = "Not connected — add GSC_SERVICE_ACCOUNT to the Render environment.";
+      $("indexingQuota").textContent = "not connected";
+    }
+    $("pushAllBtn").disabled = !r.configured;
+  } catch (err) {
+    info.textContent = "Could not read Google Indexing API status: " + err.message;
+    $("indexingQuota").textContent = "unknown";
+  }
+}
+
+function renderIndexingResult(r, targetId) {
+  const el = $(targetId || "indexingResult");
+  const results = r.results || [];
+  const ok = results.filter((x) => x.ok);
+  const failed = results.filter((x) => !x.ok);
+  el.className = "result " + (failed.length ? "bad" : "good");
+  el.innerHTML =
+    "<h3>" +
+    (failed.length
+      ? ok.length + " pushed · " + failed.length + " failed"
+      : ok.length + " URL" + (ok.length === 1 ? "" : "s") + " pushed to Google") +
+    "</h3>" +
+    '<p class="muted" style="margin:0 0 8px">The API accepted the notification. Google still decides whether to crawl and index — for ordinary shop pages it usually ignores this endpoint.</p>' +
+    (failed.length
+      ? '<ul class="blocked-list">' +
+        failed.slice(0, 8).map((x) => "<li>" + escapeHtml(x.url.replace("https://" + HOST, "")) + " — " + escapeHtml(x.error || "failed") + "</li>").join("") +
+        (failed.length > 8 ? "<li>… and " + (failed.length - 8) + " more</li>" : "") +
+        "</ul>"
+      : "") +
+    (r.skipped && r.skipped.length
+      ? '<p class="muted" style="margin:10px 0 0">Skipped ' + r.skipped.length + " link(s) that are not gift-ora.online URLs.</p>"
+      : "") +
+    (r.quota ? '<p class="muted" style="margin:10px 0 0">Budget left today: ' + r.quota.remaining + " of " + r.quota.limit + ".</p>" : "");
+  el.classList.remove("hidden");
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function pushToGoogle(urls, button, targetId) {
+  if (!urls.length) return;
+  const el = $(targetId || "indexingResult");
+  if (!state.indexing || !state.indexing.configured) {
+    el.className = "result bad";
+    el.innerHTML =
+      "<h3>Google Indexing API is not connected</h3><p class='muted' style='margin:0'>Add GSC_SERVICE_ACCOUNT in the Render environment (the service account needs access to the property).</p>";
+    el.classList.remove("hidden");
+    return;
+  }
+  const btn = button;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Pushing…";
+  try {
+    const r = await api("/api/indexing", { urls }, { retry: false });
+    renderIndexingResult(r, targetId);
+    refreshIndexing();
+  } catch (err) {
+    el.className = "result bad";
+    el.innerHTML = "<h3>Push failed</h3><div class='row'><span>" + escapeHtml(err.message) + "</span></div>";
+    el.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+async function pushAllLinks() {
+  const links = buildLinkIndex();
+  if (!links.length) {
+    const el = $("indexingResult");
+    el.className = "result bad";
+    el.innerHTML =
+      "<h3>No submitted links yet</h3><p class='muted' style='margin:0'>Submit URLs from the first tab, then push them to Google here.</p>";
+    el.classList.remove("hidden");
+    return;
+  }
+  await pushToGoogle(
+    links.map((l) => l.url),
+    $("pushAllBtn")
+  );
 }
 
 function sitemapLine(r) {
@@ -592,6 +698,7 @@ function renderSitemap() {
 function updateSelectedCount() {
   $("selectedCount").textContent = state.selected.size === 0 ? "Tick a row first" : state.selected.size + " selected";
   $("submitSelected").disabled = state.selected.size === 0;
+  $("pushSelected").disabled = state.selected.size === 0;
 }
 
 function applySitemapFilter() {
@@ -626,6 +733,18 @@ function renderBaselineInfo() {
 
 function requestIndexingUrl(url) {
   return "https://search.google.com/search-console/inspect?resource_id=https%3A%2F%2Fgift-ora.online%2F&amp;id=" + encodeURIComponent(url);
+}
+
+function googleSearchUrl(url) {
+  return "https://www.google.com/search?q=" + encodeURIComponent(url);
+}
+
+function pagespeedUrl(url) {
+  return "https://pagespeed.web.dev/analysis?url=" + encodeURIComponent(url) + "&amp;form_factor=mobile";
+}
+
+function richResultsUrl(url) {
+  return "https://search.google.com/test/rich-results?url=" + encodeURIComponent(url);
 }
 
 function updateRow(url, label, cls, detail, withRequest) {
@@ -808,7 +927,13 @@ async function inspect(url) {
     el.innerHTML =
       "<h3>" + (good ? "Indexable" : "Not indexable") + "</h3>" +
       "<p class='muted' style='margin:0 0 10px'>" + escapeHtml(url) + "</p>" +
-      flags.join("");
+      flags.join("") +
+      '<div class="actions">' +
+      '<a class="ghost" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">Open page</a>' +
+      '<a class="ghost" href="' + googleSearchUrl(url) + '" target="_blank" rel="noopener">Search Google</a>' +
+      '<a class="ghost" href="' + pagespeedUrl(url) + '" target="_blank" rel="noopener">PageSpeed (mobile)</a>' +
+      '<a class="ghost" href="' + richResultsUrl(url) + '" target="_blank" rel="noopener">Rich Results Test</a>' +
+      "</div>";
   } catch (err) {
     el.className = "result bad";
     el.innerHTML = "<h3>Inspect failed</h3><div class='row'><span>" + escapeHtml(err.message) + "</span></div>";
@@ -831,6 +956,11 @@ document.addEventListener("click", (e) => {
   const linkCheckBtn = e.target.closest(".link-check");
   if (linkCheckBtn) {
     doLinkCheck(linkCheckBtn);
+    return;
+  }
+  const pushBtn = e.target.closest(".link-push");
+  if (pushBtn) {
+    pushToGoogle([pushBtn.dataset.url], pushBtn);
     return;
   }
   const inspectBtn = e.target.closest(".inspect");
@@ -877,9 +1007,18 @@ $("submitSelected").addEventListener("click", () => {
     renderSitemap();
   });
 });
+$("pushSelected").addEventListener("click", () => {
+  const urls = [...state.selected];
+  if (!urls.length) return;
+  pushToGoogle(urls, $("pushSelected"), "sitemapResult").then(() => {
+    state.selected.clear();
+    renderSitemap();
+  });
+});
 $("refreshHistory").addEventListener("click", loadHistory);
 $("checkAllBtn").addEventListener("click", checkAllLinks);
 $("exportBtn").addEventListener("click", exportCsv);
+$("pushAllBtn").addEventListener("click", pushAllLinks);
 $("keyPill").addEventListener("click", openKeyModal);
 $("gsmBtn").addEventListener("click", checkGoogleSitemaps);
 $("gsmSubmitBtn").addEventListener("click", resubmitGoogleSitemaps);
@@ -896,6 +1035,21 @@ $("keyInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter") saveKey();
 });
 
+async function checkHealth() {
+  const el = $("serverStatus");
+  try {
+    const r = await api("/api/health");
+    const at = r.now ? new Date(r.now).toLocaleTimeString() : "";
+    el.textContent = "Server awake · build " + (r.commit ? r.commit.slice(0, 7) : "local") + (at ? " · " + at : "");
+    el.classList.add("good");
+    el.classList.remove("bad");
+  } catch (err) {
+    el.textContent = "Server unreachable — reload to retry.";
+    el.classList.add("bad");
+    el.classList.remove("good");
+  }
+}
+
 (async function init() {
   updateCount();
   try {
@@ -909,4 +1063,6 @@ $("keyInput").addEventListener("keydown", (e) => {
   loadHistory();
   renderLinks();
   renderBaselineInfo();
+  checkHealth();
+  refreshIndexing();
 })();

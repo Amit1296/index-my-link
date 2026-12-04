@@ -2,8 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0f14">
 <title>Index My Link — Giftora submission console</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -31,12 +33,12 @@
     </div>
     <button class="engine warn" type="button" id="googleCard" aria-expanded="false" aria-controls="googleHelp">
       <span class="dot"></span>
-      <div><strong>Google</strong><small>No submit API — sitemap, Inspection, per-link fetch</small></div>
+      <div><strong>Google</strong><small>Limited push API — sitemap, Inspection, per-link fetch</small></div>
     </button>
   </section>
 
   <div id="googleHelp" class="google-help hidden">
-    <p>Google publishes no URL-submission API that any tool can call. The levers that do exist: keep the sitemap fresh and re-submit it, ask for a single URL in URL Inspection (about 10–12 a day), and let Googlebot fetch a page through the Rich Results Test. None of them force indexing — Google still decides.</p>
+    <p>Google publishes no general-purpose URL-submission API. Its Indexing API officially covers only <strong>JobPosting</strong> and <strong>BroadcastEvent</strong> pages. The levers that do exist: keep the sitemap fresh and re-submit it, ask for a single URL in URL Inspection (about 10–12 a day), and let Googlebot fetch a page through the Rich Results Test. None of them force indexing — Google still decides.</p>
     <div class="actions">
       <a class="cta primary" href="https://search.google.com/search-console/sitemaps" target="_blank" rel="noopener">Open Sitemaps</a>
       <a class="cta ghost" href="https://search.google.com/search-console/inspect" target="_blank" rel="noopener">Request indexing</a>
@@ -47,6 +49,7 @@
     </div>
     <p id="gsmResult" class="muted" style="margin:12px 0 0"></p>
     <p class="muted" style="margin:12px 0 0">Google must download sitemap.xml before it knows these URLs — the first button shows when it last did. Re-submitting asks Google to read both sitemaps again; it does not push URLs into the index. URL Inspection → Request indexing asks for one specific page — about 10–12 per day, and Google still decides.</p>
+    <p class="muted" style="margin:10px 0 0">The Links tab also has Google's Indexing API push. Google documents that endpoint for <strong>JobPosting</strong> and <strong>BroadcastEvent</strong> pages only; for ordinary shop pages it is usually ignored. It is still the only push endpoint Google publishes, and it never guarantees indexing.</p>
   </div>
 
   <nav class="tabs" role="tablist">
@@ -74,9 +77,9 @@
     <div id="submitResult" class="result hidden"></div>
     <p class="footnote">
       A successful submission tells Bing, Yandex, Naver and Seznam to re-crawl the page.
-      It does not force indexing. Google has no submission API for any tool —
-      the honest levers there are the sitemap, Search Console's Request indexing, and the
-      per-link Google fetch.
+      It does not force indexing. Google's Indexing API officially covers only JobPosting and
+      BroadcastEvent pages; for ordinary shop pages it is usually ignored. The reliable levers
+      there are the sitemap, Search Console's Request indexing, and the per-link Google fetch.
     </p>
   </section>
 
@@ -104,6 +107,7 @@
       </div>
       <div class="actions hidden" id="sitemapActions">
         <button id="submitSelected" class="primary" type="button">Submit selected</button>
+        <button id="pushSelected" class="ghost" type="button">Push selected to Google</button>
         <span class="muted" id="selectedCount">0 selected</span>
       </div>
     </div>
@@ -153,6 +157,24 @@
     <div class="card">
       <div class="actions spread">
         <div>
+          <label class="label">Google Indexing API</label>
+          <p class="muted" id="indexingInfo">Checking…</p>
+        </div>
+        <div class="actions" style="margin:0">
+          <button id="pushAllBtn" class="ghost" type="button">Push all links</button>
+        </div>
+      </div>
+      <p class="muted" style="margin:10px 0 0">
+        Google documents this endpoint for JobPosting and BroadcastEvent pages only — for ordinary shop pages it is
+        usually ignored, and it never guarantees indexing. It is the only push endpoint Google publishes.
+        Enable the Indexing API in the Google Cloud project and add the service account as an Owner in Search Console.
+        Budget: <span id="indexingQuota">—</span>.
+      </p>
+    </div>
+    <div id="indexingResult" class="result hidden"></div>
+    <div class="card">
+      <div class="actions spread">
+        <div>
           <label class="label">Submitted links</label>
           <p class="muted" id="linksSummary">No links submitted yet.</p>
         </div>
@@ -173,9 +195,11 @@
     <p class="footnote">
       "Google" reads live index status from Search Console. "Page check" fetches the URL from this server with
       Googlebot's user-agent — no request goes to Google — and confirms it is reachable, self-canonical and not
-      noindex: ready to be indexed, not proof that it already is. "Google fetch" opens Google's own Rich Results Test, which makes Googlebot fetch the page — the same
-      fetch a paid "Google submission" produces. It needs you to be signed into a Google account. "Request indexing"
-      opens Search Console with that URL filled in, ready for the one button only Google offers.
+      noindex: ready to be indexed, not proof that it already is. "Search Google" opens the real Google results in
+      desktop or mobile Chrome, so you can see whether the URL is already listed. "Google push" sends the URL through
+      Google's Indexing API (officially JobPosting/BroadcastEvent only; usually ignored for shop pages). "Google fetch"
+      opens Google's own Rich Results Test, which makes Googlebot fetch the page. "Request indexing" opens Search
+      Console with that URL filled in, ready for the one button only Google offers.
     </p>
   </section>
 
@@ -191,6 +215,8 @@
     </div>
     <div id="historyList" class="history"></div>
   </section>
+
+  <p id="serverStatus" class="muted server-status">Server: checking…</p>
 </main>
 
 <div id="keyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="keyTitle">
