@@ -5,10 +5,28 @@ Submission console for **gift-ora.online**:
 - IndexNow submission (Bing, Yandex, Naver, Seznam) with preflight checks
 - Google Search Console URL Inspection and sitemap re-submission
 - Google Indexing API push (`urlNotifications.publish`) with daily quota tracking
+- Plain-English diagnosis of Google coverage states (e.g. *Crawled - currently not indexed*)
+- One-click "Index now": IndexNow + Google Indexing API + sitemap re-submit
 - Sitemap diffing and deep visible-text change scans
-- Works on desktop Chrome and mobile Chrome
+- Works on desktop Chrome and mobile Chrome (installable as a PWA)
 
 Live: <https://index-my-link.onrender.com>
+
+## Why "Request indexing" is not an error
+
+Search Console reports states such as `Crawled - currently not indexed`. That is
+Google's quality decision, not a broken request: Google fetched the page, saw
+`INDEXING_ALLOWED`, and still chose not to index it (usually because the page
+looks thin, templated or too similar to other pages). The console now shows the
+coverage state plus the specific fix for it.
+
+Chrome and mobile Chrome share the same Google index — there is no separate
+Chrome submission. If a URL is indexed it can appear in Google Search on
+desktop, mobile Chrome and the Google app.
+
+No API forces Google to index an ordinary shop page. The reliable levers are:
+a fresh sitemap, Request indexing (about 10–12 URLs/day), internal links, and
+genuinely unique page content.
 
 ## Run locally
 

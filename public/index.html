@@ -6,7 +6,14 @@
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b0f14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Index My Link">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Index My Link — Giftora submission console</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -39,6 +46,7 @@
 
   <div id="googleHelp" class="google-help hidden">
     <p>Google publishes no general-purpose URL-submission API. Its Indexing API officially covers only <strong>JobPosting</strong> and <strong>BroadcastEvent</strong> pages. The levers that do exist: keep the sitemap fresh and re-submit it, ask for a single URL in URL Inspection (about 10–12 a day), and let Googlebot fetch a page through the Rich Results Test. None of them force indexing — Google still decides.</p>
+    <p><strong>Chrome and mobile Chrome use the same Google index.</strong> There is no separate Chrome submission: if a URL is indexed, it can appear in Google Search on desktop Chrome, mobile Chrome and the Google app. A status like <em>Crawled - currently not indexed</em> is Google's quality decision, not a console error — the Links tab now explains what to fix.</p>
     <div class="actions">
       <a class="cta primary" href="https://search.google.com/search-console/sitemaps" target="_blank" rel="noopener">Open Sitemaps</a>
       <a class="cta ghost" href="https://search.google.com/search-console/inspect" target="_blank" rel="noopener">Request indexing</a>
@@ -199,7 +207,10 @@
       desktop or mobile Chrome, so you can see whether the URL is already listed. "Google push" sends the URL through
       Google's Indexing API (officially JobPosting/BroadcastEvent only; usually ignored for shop pages). "Google fetch"
       opens Google's own Rich Results Test, which makes Googlebot fetch the page. "Request indexing" opens Search
-      Console with that URL filled in, ready for the one button only Google offers.
+      Console with that URL filled in, ready for the one button only Google offers — the counter shows today's
+      requests out of about 10. "Inspect" in the From sitemap tab now also explains Google's coverage state (for
+      example <em>Crawled - currently not indexed</em>) and what to fix; "Index now" sends the URL to IndexNow,
+      Google's Indexing API and re-submits the sitemap in one click.
     </p>
   </section>
 

@@ -11,6 +11,9 @@ const TYPES = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
 };
 const handlers = {
   "/api/settings": require("./api/settings"),
@@ -19,6 +22,7 @@ const handlers = {
   "/api/google": require("./api/google"),
   "/api/google-sitemaps": require("./api/google-sitemaps"),
   "/api/indexing": require("./api/indexing"),
+  "/api/index-now": require("./api/index-now"),
   "/api/sitemap": require("./api/sitemap"),
   "/api/validate": require("./api/validate"),
   "/api/updates": require("./api/updates"),

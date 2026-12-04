@@ -12,6 +12,8 @@ const state = {
   onlyUnsubmitted: false,
   updates: null,
   indexing: null,
+  property: "https://gift-ora.online/",
+  properties: ["https://gift-ora.online/", "sc-domain:gift-ora.online"],
 };
 
 async function request(path, body) {
@@ -386,10 +388,11 @@ function googleBadge(google) {
   if (!google) return '<span class="tag">—</span>';
   if (google.configured === false) return '<span class="tag">not connected</span>';
   if (google.error) return '<span class="tag bad" title="' + escapeHtml(google.error) + '">error</span>';
-  if (google.verdict === "PASS") return '<span class="tag ok">On Google</span>';
-  if (google.verdict === "FAIL") return '<span class="tag bad">Not on Google</span>';
+  const why = google.diagnosis && google.diagnosis.summary ? ' title="' + escapeHtml(google.diagnosis.summary) + '"' : "";
+  if (google.verdict === "PASS") return '<span class="tag ok"' + why + ">On Google</span>";
+  if (google.verdict === "FAIL") return '<span class="tag bad"' + why + ">Not on Google</span>";
   const label = String(google.coverageState || "Unknown").replace(" - ", " · ");
-  return '<span class="tag warn">' + escapeHtml(label) + "</span>";
+  return '<span class="tag warn"' + why + ">" + escapeHtml(label) + "</span>";
 }
 
 function renderLinks() {
@@ -409,20 +412,21 @@ function renderLinks() {
   const notIndexed = checked.filter((l) => /currently not indexed/i.test((checks[l.url].google || {}).coverageState || ""));
   $("linksSummary").textContent =
     links.length + (links.length === 1 ? " link" : " links") + " · " + indexable.length + " ready · " + onGoogle.length + " on Google · " +
-    unknown.length + " unknown to Google · " + notIndexed.length + " crawled but not indexed · " + checked.length + " checked";
+    unknown.length + " unknown to Google · " + notIndexed.length + " crawled but not indexed · " + checked.length + " checked · " +
+    requestsToday() + "/10 requested today";
   $("linksBody").innerHTML = links
     .map(
       (l) =>
         "<tr>" +
         '<td class="url">' + escapeHtml(l.url.replace("https://" + HOST, "")) + "</td>" +
         '<td class="muted">' + fmtTime(l.last) + "</td>" +
-        "<td>" + googleBadge(checks[l.url] && checks[l.url].google) + "</td>" +
+        '<td><button class="badge-btn link-diagnose" data-url="' + escapeHtml(l.url) + '" type="button" title="Explain this Google status and what to fix">' + googleBadge(checks[l.url] && checks[l.url].google) + "</button></td>" +
         "<td>" + checkBadge(checks[l.url]) + "</td>" +
         '<td class="row-actions">' +
         '<button class="ghost link-check" data-url="' + escapeHtml(l.url) + '" type="button">Check</button>' +
         '<a class="ghost link-search" title="Open this exact URL in Google results" href="' + googleSearchUrl(l.url) + '" target="_blank" rel="noopener">Search Google</a>' +
         '<button class="ghost link-push" data-url="' + escapeHtml(l.url) + '" type="button" title="Send through Google Indexing API — official for JobPosting/BroadcastEvent only">Google push</button>' +
-        '<a class="ghost link-request" title="Opens Search Console with this URL filled in — click Request indexing there" href="' + requestIndexingUrl(l.url) + '" target="_blank" rel="noopener">Request indexing</a>' +
+        '<a class="ghost link-request" data-url="' + escapeHtml(l.url) + '" title="Opens Search Console with this URL filled in — click Request indexing there" href="' + escapeHtml(requestIndexingUrl(l.url)) + '" target="_blank" rel="noopener">Request indexing</a>' +
         '<a class="ghost link-google" title="Opens Google\'s Rich Results Test — needs a signed-in Google account" href="' + richResultsUrl(l.url) + '" target="_blank" rel="noopener">Google fetch</a>' +
         "</td>" +
         "</tr>"
@@ -754,8 +758,43 @@ function renderBaselineInfo() {
     : "No snapshot saved in this browser yet — the first scan only records the current state.";
 }
 
-function requestIndexingUrl(url) {
-  return "https://search.google.com/search-console/inspect?resource_id=https%3A%2F%2Fgift-ora.online%2F&amp;id=" + encodeURIComponent(url);
+function requestIndexingUrl(url, property) {
+  const prop = property || state.property || "https://gift-ora.online/";
+  return (
+    "https://search.google.com/search-console/inspect?resource_id=" +
+    encodeURIComponent(prop) +
+    "&id=" +
+    encodeURIComponent(url)
+  );
+}
+
+// Search Console's Request indexing quota is about 10–12 URLs a day. Track
+// requests in this browser so the console can show the remaining budget
+// instead of letting a batch silently fail.
+const REQUEST_KEY = "iml.requests.v1";
+
+function pacificDay() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+}
+
+function requestLog() {
+  try {
+    const log = JSON.parse(localStorage.getItem(REQUEST_KEY)) || {};
+    if (log.day !== pacificDay()) return { day: pacificDay(), urls: {} };
+    return { day: log.day, urls: log.urls || {} };
+  } catch {
+    return { day: pacificDay(), urls: {} };
+  }
+}
+
+function requestsToday() {
+  return Object.keys(requestLog().urls).length;
+}
+
+function recordRequest(url) {
+  const log = requestLog();
+  log.urls[url] = new Date().toISOString();
+  localStorage.setItem(REQUEST_KEY, JSON.stringify(log));
 }
 
 function googleSearchUrl(url) {
@@ -763,7 +802,7 @@ function googleSearchUrl(url) {
 }
 
 function pagespeedUrl(url) {
-  return "https://pagespeed.web.dev/analysis?url=" + encodeURIComponent(url) + "&amp;form_factor=mobile";
+  return "https://pagespeed.web.dev/analysis?url=" + encodeURIComponent(url) + "&form_factor=mobile";
 }
 
 function richResultsUrl(url) {
@@ -786,8 +825,8 @@ function updateRow(url, label, cls, detail, withRequest) {
     '<td class="row-actions">' +
     (withRequest === false
       ? ""
-      : '<a class="ghost" title="Opens Search Console with this URL filled in — click Request indexing there" href="' +
-        requestIndexingUrl(url) + '" target="_blank" rel="noopener">Request indexing</a>') +
+      : '<a class="ghost link-request" data-url="' + escapeHtml(url) + '" title="Opens Search Console with this URL filled in — click Request indexing there" href="' +
+        escapeHtml(requestIndexingUrl(url)) + '" target="_blank" rel="noopener">Request indexing</a>') +
     "</td></tr>"
   );
 }
@@ -937,7 +976,13 @@ async function inspect(url) {
   el.innerHTML = "<h3>Inspecting…</h3><div class='row'><span>" + escapeHtml(url) + "</span></div>";
   el.classList.remove("hidden");
   try {
-    const r = await api("/api/check", { url });
+    const [r, google] = await Promise.all([
+      api("/api/check", { url }),
+      api("/api/google", { url }).catch((err) => ({ configured: false, error: err.message })),
+    ]);
+    if (google && google.site) state.property = google.site;
+    if (google && Array.isArray(google.properties) && google.properties.length) state.properties = google.properties;
+
     if (!r.status) {
       el.className = "result bad";
       el.innerHTML = "<h3>Fetch failed</h3><div class='row'><span>" + escapeHtml(r.error || "unknown error") + "</span></div>";
@@ -952,21 +997,85 @@ async function inspect(url) {
       flags.push(row("Noindex", r.noindex ? "present — will not rank" : "none", r.noindex ? "status-bad" : "status-ok"));
       if (r.title) flags.push(row("Title", r.title, ""));
     }
+
+    let googleHtml = "";
+    if (!google || google.configured === false) {
+      googleHtml = '<p class="muted" style="margin:10px 0 0">Search Console is not connected, so the live index status is unavailable.</p>';
+    } else if (google.error) {
+      googleHtml = '<p class="muted" style="margin:10px 0 0">Search Console: ' + escapeHtml(google.error) + "</p>";
+    } else {
+      const d = google.diagnosis || {};
+      const cls = google.verdict === "PASS" ? "status-ok" : google.verdict === "FAIL" ? "status-bad" : "status-warn";
+      googleHtml =
+        '<div class="row"><span>Google index status</span><span class="' + cls + '">' +
+        escapeHtml(google.coverageState || google.verdict || "unknown") + "</span></div>" +
+        (d.summary
+          ? '<p class="muted" style="margin:8px 0 0"><strong>' + escapeHtml(d.summary) + "</strong> " + escapeHtml(d.why || "") + "</p>"
+          : "") +
+        (d.actions && d.actions.length
+          ? '<ul class="blocked-list">' + d.actions.map((a) => "<li>" + escapeHtml(a) + "</li>").join("") + "</ul>"
+          : "");
+    }
+
     const good = r.status === 200 && r.canonicalOk && !r.noindex;
+    const otherProperty = state.properties.find((p) => p !== state.property);
     el.className = "result " + (good ? "good" : "bad");
     el.innerHTML =
       "<h3>" + (good ? "Indexable" : "Not indexable") + "</h3>" +
       "<p class='muted' style='margin:0 0 10px'>" + escapeHtml(url) + "</p>" +
       flags.join("") +
+      googleHtml +
       '<div class="actions">' +
+      '<a class="cta primary link-request" data-url="' + escapeHtml(url) + '" href="' + escapeHtml(requestIndexingUrl(url)) + '" target="_blank" rel="noopener">Request indexing</a>' +
+      '<button class="cta quick-index" data-url="' + escapeHtml(url) + '" type="button">Index now (all engines)</button>' +
       '<a class="ghost" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">Open page</a>' +
-      '<a class="ghost" href="' + googleSearchUrl(url) + '" target="_blank" rel="noopener">Search Google</a>' +
-      '<a class="ghost" href="' + pagespeedUrl(url) + '" target="_blank" rel="noopener">PageSpeed (mobile)</a>' +
-      '<a class="ghost" href="' + richResultsUrl(url) + '" target="_blank" rel="noopener">Rich Results Test</a>' +
-      "</div>";
+      '<a class="ghost" href="' + escapeHtml(googleSearchUrl(url)) + '" target="_blank" rel="noopener">Search Google</a>' +
+      '<a class="ghost" href="' + escapeHtml(pagespeedUrl(url)) + '" target="_blank" rel="noopener">PageSpeed (mobile)</a>' +
+      '<a class="ghost" href="' + escapeHtml(richResultsUrl(url)) + '" target="_blank" rel="noopener">Rich Results Test</a>' +
+      "</div>" +
+      '<p class="muted" style="margin:10px 0 0">Request indexing opens Search Console with this URL filled in · ' +
+      requestsToday() + " of about 10 used today. On mobile Chrome, Search Console may ask for a desktop browser — the link still carries the URL.</p>" +
+      (otherProperty
+        ? '<p class="muted" style="margin:6px 0 0">Property: ' + escapeHtml(state.property) + ' · <a href="' +
+          escapeHtml(requestIndexingUrl(url, otherProperty)) + '" target="_blank" rel="noopener">try ' + escapeHtml(otherProperty) + "</a></p>"
+        : "");
   } catch (err) {
     el.className = "result bad";
     el.innerHTML = "<h3>Inspect failed</h3><div class='row'><span>" + escapeHtml(err.message) + "</span></div>";
+  }
+}
+
+async function quickIndex(url, button) {
+  const el = $("sitemapResult");
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Indexing…";
+  el.className = "result";
+  el.innerHTML = "<h3>Indexing…</h3><div class='row'><span>" + escapeHtml(url) + "</span></div>";
+  el.classList.remove("hidden");
+  try {
+    const r = await api("/api/index-now", { url });
+    const ok = r.ok;
+    el.className = "result " + (ok ? "good" : "bad");
+    el.innerHTML =
+      "<h3>" + (ok ? "Sent to every engine that accepts a push" : "Some engines rejected the push") + "</h3>" +
+      "<p class='muted' style='margin:0 0 10px'>" + escapeHtml(url) + "</p>" +
+      '<div class="row"><span>Preflight</span><span class="' + (r.indexable ? "status-ok" : "status-bad") + '">' +
+      (r.indexable ? "indexable" : escapeHtml((r.preflight && r.preflight.reason) || "not indexable")) + "</span></div>" +
+      (r.steps || []).map((s) =>
+        '<div class="row"><span>' + escapeHtml(s.step) + '</span><span class="' + (s.ok ? "status-ok" : "status-bad") + '">' +
+        escapeHtml(s.detail) + "</span></div>"
+      ).join("") +
+      '<p class="muted" style="margin:10px 0 0">' + escapeHtml(r.note || "") + "</p>" +
+      '<div class="actions">' +
+      '<a class="cta primary link-request" data-url="' + escapeHtml(url) + '" href="' + escapeHtml(requestIndexingUrl(url)) + '" target="_blank" rel="noopener">Request indexing in Search Console</a>' +
+      "</div>";
+  } catch (err) {
+    el.className = "result bad";
+    el.innerHTML = "<h3>Index now failed</h3><div class='row'><span>" + escapeHtml(err.message) + "</span></div>";
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
   }
 }
 
@@ -981,6 +1090,25 @@ document.addEventListener("click", (e) => {
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + tab.dataset.tab));
     if (tab.dataset.tab === "links") renderLinks();
     if (tab.dataset.tab === "updates") renderBaselineInfo();
+    return;
+  }
+  const requestLink = e.target.closest(".link-request");
+  if (requestLink) {
+    recordRequest(requestLink.dataset.url);
+    const summary = $("linksSummary");
+    if (summary) summary.textContent = summary.textContent.replace(/\d+\/10 requested today/, requestsToday() + "/10 requested today");
+    return;
+  }
+  const quickBtn = e.target.closest(".quick-index");
+  if (quickBtn) {
+    quickIndex(quickBtn.dataset.url, quickBtn);
+    return;
+  }
+  const diagnoseBtn = e.target.closest(".link-diagnose");
+  if (diagnoseBtn) {
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === "sitemap"));
+    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === "panel-sitemap"));
+    inspect(diagnoseBtn.dataset.url);
     return;
   }
   const linkCheckBtn = e.target.closest(".link-check");
