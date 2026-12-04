@@ -28,6 +28,7 @@ async function request(path, body) {
     if (!res.ok) {
       const err = new Error(data.error || "Request failed (HTTP " + res.status + ")");
       err.status = res.status;
+      err.retryAfter = Number(res.headers.get("Retry-After")) || null;
       throw err;
     }
     return data;
@@ -58,8 +59,12 @@ async function api(path, body, options) {
     } catch (err) {
       const edge = err.status === 502 || err.status === 503 || err.status === 504;
       const network = !body && !err.status && !err.timeout;
-      if (!retry || (!edge && !network) || attempt >= 3) throw err;
-      await sleep([2500, 4000, 6000][attempt]);
+      // Render's edge can answer 429 while the instance wakes up. Reads are
+      // safe to repeat, so honour Retry-After instead of showing an error.
+      const throttled = err.status === 429 && !body;
+      if (!retry || (!edge && !network && !throttled) || attempt >= 3) throw err;
+      const wait = throttled && err.retryAfter ? Math.min(err.retryAfter, 10) * 1000 : [2500, 4000, 6000][attempt];
+      await sleep(wait);
     }
   }
 }
