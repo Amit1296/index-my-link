@@ -1056,6 +1056,7 @@ async function quickIndex(url, button) {
   try {
     const r = await api("/api/index-now", { url });
     const ok = r.ok;
+    const enableUrl = (r.steps || []).map((s) => enableIndexingApiUrl(s.detail)).find(Boolean);
     el.className = "result " + (ok ? "good" : "bad");
     el.innerHTML =
       "<h3>" + (ok ? "Sent to every engine that accepts a push" : "Some engines rejected the push") + "</h3>" +
@@ -1069,6 +1070,9 @@ async function quickIndex(url, button) {
       '<p class="muted" style="margin:10px 0 0">' + escapeHtml(r.note || "") + "</p>" +
       '<div class="actions">' +
       '<a class="cta primary link-request" data-url="' + escapeHtml(url) + '" href="' + escapeHtml(requestIndexingUrl(url)) + '" target="_blank" rel="noopener">Request indexing in Search Console</a>' +
+      (enableUrl
+        ? '<a class="cta" href="' + escapeHtml(enableUrl) + '" target="_blank" rel="noopener">Enable Indexing API in Google Cloud</a>'
+        : "") +
       "</div>";
   } catch (err) {
     el.className = "result bad";
