@@ -1214,6 +1214,9 @@ async function checkHealth() {
 
 (async function init() {
   updateCount();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
   try {
     const s = await refreshKey();
     if (!s.hasKey) openKeyModal();

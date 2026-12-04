@@ -1,10 +1,13 @@
 {
+  "id": "/",
   "name": "Index My Link",
   "short_name": "IML",
   "description": "Submission console for gift-ora.online",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "any",
+  "lang": "en",
   "background_color": "#0b0f14",
   "theme_color": "#0b0f14",
   "icons": [
