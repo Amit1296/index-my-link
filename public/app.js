@@ -489,7 +489,17 @@ function renderIndexingResult(r, targetId) {
 async function pushToGoogle(urls, button, targetId) {
   if (!urls.length) return;
   const el = $(targetId || "indexingResult");
-  if (!state.indexing || !state.indexing.configured) {
+  if (!state.indexing) {
+    // The status check never completed (cold start, edge 429). Do not claim the
+    // API is unconfigured when we simply have not heard back yet.
+    el.className = "result bad";
+    el.innerHTML =
+      "<h3>Indexing status unknown</h3><p class='muted' style='margin:0'>The status check did not finish — the free server may still be waking. Wait a few seconds and try again.</p>";
+    el.classList.remove("hidden");
+    refreshIndexing();
+    return;
+  }
+  if (!state.indexing.configured) {
     el.className = "result bad";
     el.innerHTML =
       "<h3>Google Indexing API is not connected</h3><p class='muted' style='margin:0'>Add GSC_SERVICE_ACCOUNT in the Render environment (the service account needs access to the property).</p>";
