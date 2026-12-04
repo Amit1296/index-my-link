@@ -451,6 +451,7 @@ function renderIndexingResult(r, targetId) {
   const results = r.results || [];
   const ok = results.filter((x) => x.ok);
   const failed = results.filter((x) => !x.ok);
+  const enableUrl = failed.map((x) => enableIndexingApiUrl(x.error)).find(Boolean);
   el.className = "result " + (failed.length ? "bad" : "good");
   el.innerHTML =
     "<h3>" +
@@ -464,6 +465,9 @@ function renderIndexingResult(r, targetId) {
         failed.slice(0, 8).map((x) => "<li>" + escapeHtml(x.url.replace("https://" + HOST, "")) + " — " + escapeHtml(x.error || "failed") + "</li>").join("") +
         (failed.length > 8 ? "<li>… and " + (failed.length - 8) + " more</li>" : "") +
         "</ul>"
+      : "") +
+    (enableUrl
+      ? '<div class="actions"><a class="cta primary" href="' + escapeHtml(enableUrl) + '" target="_blank" rel="noopener">Enable Indexing API in Google Cloud</a></div>'
       : "") +
     (r.skipped && r.skipped.length
       ? '<p class="muted" style="margin:10px 0 0">Skipped ' + r.skipped.length + " link(s) that are not gift-ora.online URLs.</p>"
@@ -745,6 +749,13 @@ function pagespeedUrl(url) {
 
 function richResultsUrl(url) {
   return "https://search.google.com/test/rich-results?url=" + encodeURIComponent(url);
+}
+
+function enableIndexingApiUrl(text) {
+  const match = String(text || "").match(
+    /https:\/\/console\.developers\.google\.com\/apis\/api\/indexing\.googleapis\.com\/overview\?project=\d+/
+  );
+  return match ? match[0] : null;
 }
 
 function updateRow(url, label, cls, detail, withRequest) {
