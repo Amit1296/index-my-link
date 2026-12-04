@@ -403,7 +403,7 @@ function renderLinks() {
   const unknown = checked.filter((l) => (checks[l.url].google || {}).coverageState === "URL is unknown to Google");
   const notIndexed = checked.filter((l) => /currently not indexed/i.test((checks[l.url].google || {}).coverageState || ""));
   $("linksSummary").textContent =
-    links.length + " links · " + indexable.length + " ready · " + onGoogle.length + " on Google · " +
+    links.length + (links.length === 1 ? " link" : " links") + " · " + indexable.length + " ready · " + onGoogle.length + " on Google · " +
     unknown.length + " unknown to Google · " + notIndexed.length + " crawled but not indexed · " + checked.length + " checked";
   $("linksBody").innerHTML = links
     .map(
@@ -459,7 +459,11 @@ function renderIndexingResult(r, targetId) {
       ? ok.length + " pushed · " + failed.length + " failed"
       : ok.length + " URL" + (ok.length === 1 ? "" : "s") + " pushed to Google") +
     "</h3>" +
-    '<p class="muted" style="margin:0 0 8px">The API accepted the notification. Google still decides whether to crawl and index — for ordinary shop pages it usually ignores this endpoint.</p>' +
+    '<p class="muted" style="margin:0 0 8px">' +
+    (failed.length
+      ? "Google rejected the notification — the reason is below. Nothing was queued for crawling."
+      : "The API accepted the notification. Google still decides whether to crawl and index — for ordinary shop pages it usually ignores this endpoint.") +
+    "</p>" +
     (failed.length
       ? '<ul class="blocked-list">' +
         failed.slice(0, 8).map((x) => "<li>" + escapeHtml(x.url.replace("https://" + HOST, "")) + " — " + escapeHtml(x.error || "failed") + "</li>").join("") +
