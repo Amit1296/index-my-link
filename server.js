@@ -66,7 +66,7 @@ function decorate(res) {
   };
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   const url = new URL(req.url, "http://localhost");
   decorate(res);
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -119,7 +119,22 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(404, { "Content-Type": "text/plain" });
   res.end("Not found");
+}
+
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((err) => {
+    console.error("Request failed:", err);
+    if (!res.headersSent) {
+      res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ error: "Internal server error" }));
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
 });
+
+process.on("unhandledRejection", (err) => console.error("Unhandled rejection:", err));
+process.on("uncaughtException", (err) => console.error("Uncaught exception:", err));
 
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {
